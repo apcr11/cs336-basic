@@ -1,0 +1,93 @@
+##2.2a
+
+# test_string = "hello" # hello 你好 こんにちは 😀
+# utf8_encoded = test_string.encode('utf-8')
+# print(f"UTF-8 encoded: {utf8_encoded}")
+# print(f"UTF-8 list: {list(utf8_encoded)}")
+# print(f"UTF-8 length: {len(utf8_encoded)}")
+# utf16_encoded = test_string.encode('utf-16-le')
+# print(f"UTF-16 list: {list(utf16_encoded)}")
+# print(f"UTF-16 length: {len(utf16_encoded)}")
+# utf32_encoded = test_string.encode('utf-32-le')
+# print(f"UTF-32 list: {list(utf32_encoded)}")
+# print(f"UTF-32 length: {len(utf32_encoded)}")
+
+##2.2b
+
+# def decode_utf8_bytes_to_str_right(bytestring: bytes):
+#     return bytestring.decode("utf-8")
+
+# def decode_utf8_bytes_to_str_wrong(bytestring: bytes):
+#     return "".join([bytes([b]).decode("utf-8") for b in bytestring])
+
+# print(decode_utf8_bytes_to_str_right("你好".encode("utf-8")))
+# print(decode_utf8_bytes_to_str_wrong("你好".encode("utf-8")))
+
+##2.2c
+
+# for i in list("😀".encode("utf-8")):
+#     print(i, format(i, "08b"))
+
+# print(bytes([228, 189]).decode("utf-8"))
+
+# PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+
+# import regex
+# print(regex.findall(PAT, "<|endoftext|>hello   world"))  #"hello   world"
+
+# import re
+# special_tokens = ["<|endoftext|>", "<|startoftext|>"]
+# pattern = "|".join(re.escape(special_token) for special_token in special_tokens) 
+# print(pattern)
+# print(re.split(pattern, "<|endoftext|>hello <|startoftext|>  world<|startoftext|>"))  #"hello   world"
+# print(regex.findall(PAT,""))
+
+# pre_token = " the"
+# initial_tuple = ()
+# for i in range(len(pre_token)):
+#     initial_tuple = initial_tuple + (bytes(pre_token[i], "utf-8"),)
+# print(initial_tuple[3])
+
+# list_tuple = [(b' ',1)]
+# print(list_tuple[0][0])
+
+# original_tuple = (b'a', b'a', b'a', b'a', b'a')
+# merging_tuple = (b'a', b'a', b'a', b'a')
+# replaced_tuple = []
+# i = 0
+# def pre_token_tuple_replace(original_tuple:tuple, merging_tuple) -> None:
+
+#     assert len(merging_tuple) >= 1, "merging_tuple size must be positive"
+
+#     replaced_list = []
+#     i = 0
+#     while i < len(original_tuple):
+#         if original_tuple[i:i+len(merging_tuple)] == merging_tuple:
+#             merging_bytes = b''
+#             for j in range(len(merging_tuple)):
+#                 merging_bytes = merging_bytes + merging_tuple[j]
+#             replaced_list.append(merging_bytes)
+#             i = i + len(merging_tuple)
+#         else:
+#             replaced_list.append(original_tuple[i])
+#             i = i + 1
+#         print(i,tuple(replaced_list))
+
+# pre_token_tuple_replace(original_tuple,merging_tuple)
+
+# from collections import Counter
+# token_tuple = (b'a',b'b')
+# vocab_token_list = []
+# vocab_token_list = vocab_token_list + ([token_tuple] * 3)
+# print([token_tuple] * 3)
+# print(vocab_token_list)
+# print(tuple(vocab_token_list))
+
+token_tuple_to_pre_token = {(b'a',b'b'):[(b'a',b'b', b'a',b'b')]}
+pre_token = (b'a',b'b', b'a',b'b')
+token_tuple = (b'a',b'b')
+if not token_tuple in token_tuple_to_pre_token:
+    token_tuple_to_pre_token[token_tuple] = [pre_token]
+else:
+    token_tuple_to_pre_token[token_tuple].append(pre_token)
+print(token_tuple_to_pre_token)
