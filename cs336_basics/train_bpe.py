@@ -4,6 +4,8 @@ import argparse
 import regex
 import re
 from collections import Counter
+from rich import print
+import copy
 
 def find_chunk_boundaries(
     file: BinaryIO,
@@ -90,20 +92,65 @@ def train(
 
         vocab_token_list = []
         token_tuple_to_pre_token = dict()
+
         for (pre_token, freq) in pre_token_cnt.items():
             for i in range(len(pre_token)-1):
                 token_tuple = (pre_token[i],pre_token[i+1])
                 if not token_tuple in token_tuple_to_pre_token:
                     token_tuple_to_pre_token[token_tuple] = [pre_token]
-                else: 
+                elif not pre_token in token_tuple_to_pre_token[token_tuple]: 
                     token_tuple_to_pre_token[token_tuple].append(pre_token)
+
                 vocab_token_list = vocab_token_list + [token_tuple] * freq
+
+        print("token_tuple_to_pre_token:",token_tuple_to_pre_token)
+
         vocab_token_cnt = Counter(vocab_token_list)
-        print(vocab_token_cnt)
-        print(len(token_tuple_to_pre_token[(b' ',b'c')]))
+        
 
         while len(vocab) < vocab_size:
-            vocab[len(vocab)] = vocab_token_cnt.most_common(1)[0][0]
+            most_common_token_tuple = vocab_token_cnt.most_common(1)[0][0]
+            if vocab_token_cnt[most_common_token_tuple] == 0:
+                print("[yellow]no more new token couple,actual vocab size:{},demanded vocab size:{}[/yellow]\n".format(len(vocab),vocab_size))
+                break
+            most_common_token = most_common_token_tuple[0] + most_common_token_tuple[1]
+            vocab[len(vocab)] = most_common_token
+
+            print("vocab_token_cnt:",vocab_token_cnt)
+            print("most_common_token:",most_common_token,"\n")
+            print("token_tuple_to_pre_token:",token_tuple_to_pre_token[most_common_token_tuple],"\n")
+
+            cnt = 0
+            most_common_token_tuple_to_pre_token = copy.deepcopy(token_tuple_to_pre_token[most_common_token_tuple])
+            print("\n----------------------------in loop--------------------------\n")
+            for pre_token in most_common_token_tuple_to_pre_token:
+
+                (replaced_pre_token,token_couples_old,token_couples_new) = pre_token_tuple_replace(pre_token,most_common_token_tuple)
+                pre_token_freq = pre_token_cnt[pre_token]
+
+                pre_token_cnt.update([replaced_pre_token] * pre_token_freq)
+                pre_token_cnt.subtract([pre_token] * pre_token_freq)
+                vocab_token_cnt.update(token_couples_new * pre_token_freq)
+                vocab_token_cnt.subtract(token_couples_old * pre_token_freq)
+
+                for i in range(len(token_couples_old)):
+                    if pre_token in token_tuple_to_pre_token[token_couples_old[i]]:
+                        token_tuple_to_pre_token[token_couples_old[i]].remove(pre_token)
+                        print("{},{}".format(i,pre_token))
+                for i in range(len(token_couples_new)):
+                    if token_couples_new[i] in token_tuple_to_pre_token:
+                        if not replaced_pre_token in token_tuple_to_pre_token[token_couples_new[i]]:
+                            token_tuple_to_pre_token[token_couples_new[i]].append(replaced_pre_token)
+                    else:
+                        token_tuple_to_pre_token[token_couples_new[i]] = [replaced_pre_token]
+
+                print("token_tuple_to_pre_token afer pre_token {}".format(cnt))
+                print("token_tuple_to_pre_token:",token_tuple_to_pre_token,"\n")
+                cnt = cnt + 1
+            print("\n----------------------------out loop--------------------------\n")
+            
+
+
 
     pass
 
@@ -119,23 +166,38 @@ def str2tuple(pre_tokens:list[str]) -> list[tuple]:
         initial_tuples.append(tuple(initial_tuple_list))
     return initial_tuples
 
-def pre_token_tuple_replace(original_tuple:tuple, merging_tuple) -> None:
+def pre_token_tuple_replace(original_tuple:tuple, merging_tuple:tuple) -> tuple:
 
     assert len(merging_tuple) >= 1, "merging_tuple size must be positive"
 
-    replaced_list = []
+    replaced_pre_token_list = []
+    token_couple_old = []
+    token_couple_new = []
+
     i = 0
-    while i < len(original_tuple):
-        if original_tuple[i:i+len(merging_tuple)] == merging_tuple:
+    while i < len(original_tuple) - 1:
+        token_couple_old.append((original_tuple[i],original_tuple[i+1]))
+        if original_tuple[i:i+2] == merging_tuple:
             merging_bytes = b''
-            for j in range(len(merging_tuple)):
-                merging_bytes = merging_bytes + merging_tuple[j]
-            replaced_list.append(merging_bytes)
-            i = i + len(merging_tuple)
+            merging_bytes = merging_tuple[0] + merging_tuple[1]
+            replaced_pre_token_list.append(merging_bytes)
+            i = i + 2
+            if i < len(original_tuple):
+                token_couple_old.append((original_tuple[i-1],original_tuple[i]))
         else:
-            replaced_list.append(original_tuple[i])
+            replaced_pre_token_list.append(original_tuple[i])
             i = i + 1
-        print(i,tuple(replaced_list))
+
+    for j in range(len(replaced_pre_token_list)-1):
+        token_couple_new.append((replaced_pre_token_list[j],replaced_pre_token_list[j+1]))
+
+    print("original_pre_token:",original_tuple)
+    print("token_couple_old:",token_couple_old)
+    print("token_couple_new:",token_couple_new)
+    print("replaced_pre_token:",tuple(replaced_pre_token_list))
+    print("\n")
+
+    return(tuple(replaced_pre_token_list),token_couple_old,token_couple_new)
 
 if __name__ == "__main__":
 

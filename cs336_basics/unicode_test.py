@@ -1,3 +1,5 @@
+from collections import Counter
+
 ##2.2a
 
 # test_string = "hello" # hello 你好 こんにちは 😀
@@ -75,7 +77,7 @@
 
 # pre_token_tuple_replace(original_tuple,merging_tuple)
 
-# from collections import Counter
+
 # token_tuple = (b'a',b'b')
 # vocab_token_list = []
 # vocab_token_list = vocab_token_list + ([token_tuple] * 3)
@@ -83,11 +85,26 @@
 # print(vocab_token_list)
 # print(tuple(vocab_token_list))
 
-token_tuple_to_pre_token = {(b'a',b'b'):[(b'a',b'b', b'a',b'b')]}
+# token_tuple_to_pre_token = {(b'a',b'b'):[(b'a',b'b', b'a',b'b')]}
+# pre_token = (b'a',b'b', b'a',b'b')
+# token_tuple = (b'a',b'b')
+# if not token_tuple in token_tuple_to_pre_token:
+#     token_tuple_to_pre_token[token_tuple] = [pre_token]
+# else:
+#     token_tuple_to_pre_token[token_tuple].append(pre_token)
+# print(token_tuple_to_pre_token)
+
+# pre_token = (b'a',b'b', b'a',b'b')
+# print(pre_token[1:4])
+
+c = Counter()
 pre_token = (b'a',b'b', b'a',b'b')
-token_tuple = (b'a',b'b')
-if not token_tuple in token_tuple_to_pre_token:
-    token_tuple_to_pre_token[token_tuple] = [pre_token]
-else:
-    token_tuple_to_pre_token[token_tuple].append(pre_token)
-print(token_tuple_to_pre_token)
+merging_tuple = (b'b',b'a')
+most_common_token = pre_token[0] + pre_token[1]
+new_token = (pre_token[0] , merging_tuple[0] + merging_tuple[1])
+print(most_common_token)
+print(new_token)
+c.update([pre_token])
+print(c)
+c.subtract([pre_token] * 2)
+print(c)
