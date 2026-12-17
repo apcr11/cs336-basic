@@ -59,7 +59,7 @@ def find_chunk_boundaries(
     # Make sure all boundaries are unique, but might be fewer than desired_num_chunks
     return sorted(set(chunk_boundaries))
 
-@profile
+# @profile
 def train(
     input_path: str,
     vocab_size: int,
@@ -78,8 +78,8 @@ def train(
 
     with open(input_path, "rb") as f:
         boundaries = find_chunk_boundaries(f, num_processes, special_tokens_in_bytes)
-        pre_token_cnt = Counter()
-        pre_token_string_cnt = Counter()
+        pre_token_cnt : Counter[tuple[bytes, ...]] = Counter()
+        pre_token_string_cnt : Counter[str] = Counter()
 
         pattern = "|".join(re.escape(special_token) for special_token in special_tokens)        
         PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
@@ -100,8 +100,8 @@ def train(
                 initial_tuple = tuple(initial_tuple_list)
                 pre_token_cnt[initial_tuple] = v
 
-        vocab_token_cnt = Counter()
-        token_tuple_to_pre_token = dict()
+        vocab_token_cnt :Counter[tuple[bytes,bytes]] = Counter()
+        token_tuple_to_pre_token : dict[tuple[bytes,bytes],set[tuple[bytes, ...]]] = dict()
 
         for (pre_token, freq) in pre_token_cnt.items():
             for i in range(len(pre_token)-1):
@@ -179,36 +179,27 @@ def pre_token_tuple_replace(original_tuple:tuple, merging_tuple:tuple) -> tuple:
 
     assert len(merging_tuple) >= 1, "merging_tuple size must be positive"
 
-    replaced_pre_token_list = []
-    token_couple_old = Counter()
-    token_couple_new = Counter()
+    replaced_pre_token_list : list[bytes] = []
+    token_couple_old : Counter[tuple[bytes,bytes]] = Counter()
+    token_couple_new : Counter[tuple[bytes,bytes]] = Counter()
 
     i = 0
     while i < len(original_tuple):
         if i < len(original_tuple) - 1:
-            if (original_tuple[i],original_tuple[i+1]) in token_couple_old:
-                token_couple_old[(original_tuple[i],original_tuple[i+1])] += 1
-            else: 
-                token_couple_old[(original_tuple[i],original_tuple[i+1])] = 1
+            token_couple_old[(original_tuple[i],original_tuple[i+1])] += 1
         if original_tuple[i:i+2] == merging_tuple:
             merging_bytes = b''
             merging_bytes = merging_tuple[0] + merging_tuple[1]
             replaced_pre_token_list.append(merging_bytes)
             i = i + 2
             if i < len(original_tuple):
-                if (original_tuple[i-1],original_tuple[i]) in token_couple_old:
-                    token_couple_old[(original_tuple[i-1],original_tuple[i])] += 1
-                else: 
-                    token_couple_old[(original_tuple[i-1],original_tuple[i])] = 1
+                token_couple_old[(original_tuple[i-1],original_tuple[i])] += 1
         else:
             replaced_pre_token_list.append(original_tuple[i])
             i = i + 1
 
     for j in range(len(replaced_pre_token_list)-1):
-        if (replaced_pre_token_list[j],replaced_pre_token_list[j+1]) in token_couple_new:
-            token_couple_new[(replaced_pre_token_list[j],replaced_pre_token_list[j+1])] += 1
-        else: 
-            token_couple_new[(replaced_pre_token_list[j],replaced_pre_token_list[j+1])] = 1
+        token_couple_new[(replaced_pre_token_list[j],replaced_pre_token_list[j+1])] += 1
 
     # print("original_pre_token:",original_tuple)
     # print("token_couple_old:",token_couple_old)
