@@ -7,6 +7,7 @@ from collections import Counter
 from rich import print
 import copy
 from multiprocessing import Pool, TimeoutError
+import heapq
 
 def worker(
         input_path: str,
@@ -27,6 +28,13 @@ def worker(
                 pre_token_string_cnt[pre_token_string.group()] += 1
 
     return pre_token_string_cnt
+
+class freq_token_tuple:
+    def __init__(self,freq : int, token_tuple : tuple[bytes, bytes]):
+        self.freq = freq
+        self.token_tuple = token_tuple
+    def __lt__(self, other):
+        return (self.freq,self.token_tuple) > (other.freq,other.token_tuple)
 
 def find_chunk_boundaries(
     file: BinaryIO,
@@ -82,7 +90,7 @@ def find_chunk_boundaries(
     # Make sure all boundaries are unique, but might be fewer than desired_num_chunks
     return sorted(set(chunk_boundaries))
 
-# @profile
+@profile
 def train(
     input_path: str,
     vocab_size: int,
@@ -127,8 +135,10 @@ def train(
 
         vocab_token_cnt :Counter[tuple[bytes,bytes]] = Counter()
         token_tuple_to_pre_token : dict[tuple[bytes,bytes],set[tuple[bytes, ...]]] = dict()
+        vocab_token_max_heap : list[freq_token_tuple] = []
+        heapq.heapify(vocab_token_max_heap)
 
-        for (pre_token, freq) in pre_token_cnt.items():
+        for pre_token, freq in pre_token_cnt.items():
             for i in range(len(pre_token)-1):
                 token_tuple = (pre_token[i],pre_token[i+1])
                 if not token_tuple in token_tuple_to_pre_token:
@@ -138,17 +148,33 @@ def train(
 
                 vocab_token_cnt[token_tuple] = vocab_token_cnt[token_tuple] + freq
 
+        for token_tuple, freq in vocab_token_cnt.items():
+            heapq.heappush(vocab_token_max_heap,freq_token_tuple(freq, token_tuple))
         # print("token_tuple_to_pre_token:",token_tuple_to_pre_token)
         
         while len(vocab) < vocab_size:
-            max_freq = vocab_token_cnt.most_common(1)[0][1]
-            most_common_token_tuple_list = [item for item in vocab_token_cnt.most_common() if item[1] == max_freq]
-            most_common_token_tuple = most_common_token_tuple_list[0][0]
-            for i in range(len(most_common_token_tuple_list)):
-                most_common_token_tuple = max(most_common_token_tuple,most_common_token_tuple_list[i][0])
+            # max_freq = vocab_token_cnt.most_common(1)[0][1]
+            # most_common_token_tuple_list = [item for item in vocab_token_cnt.most_common() if item[1] == max_freq]
+            # most_common_token_tuple = most_common_token_tuple_list[0][0]
+            # for i in range(len(most_common_token_tuple_list)):
+            #     most_common_token_tuple = max(most_common_token_tuple,most_common_token_tuple_list[i][0])
+            if len(vocab_token_max_heap) > 0:
+                max_freq_token_tuple = heapq.heappop(vocab_token_max_heap)
+            else:
+                break
+
+            while vocab_token_cnt[max_freq_token_tuple.token_tuple] != max_freq_token_tuple.freq and len(vocab_token_max_heap) > 0:
+                max_freq_token_tuple = heapq.heappop(vocab_token_max_heap)
+
+            if vocab_token_cnt[max_freq_token_tuple.token_tuple] != max_freq_token_tuple.freq:
+                break
+
+            most_common_token_tuple = max_freq_token_tuple.token_tuple
+
             if vocab_token_cnt[most_common_token_tuple] == 0:
                 print("[yellow]no more new token couple,actual vocab size:{},demanded vocab size:{}[/yellow]\n".format(len(vocab),vocab_size))
                 break
+
             most_common_token = most_common_token_tuple[0] + most_common_token_tuple[1]
             vocab[len(vocab)] = most_common_token
             merges.append(most_common_token_tuple)
@@ -160,6 +186,7 @@ def train(
 
             # cnt = 0
             most_common_token_tuple_to_pre_token = token_tuple_to_pre_token[most_common_token_tuple].copy()
+            token_couples_changed : set[tuple[bytes,bytes]] = set()
             # print("\n----------------------------in loop--------------------------\n")
             for pre_token in most_common_token_tuple_to_pre_token:
 
@@ -172,8 +199,13 @@ def train(
                     vocab_token_cnt[k] -= freq * pre_token_freq
                     if vocab_token_cnt[k] == 0:
                         del vocab_token_cnt[k]
+                    if freq != token_couples_new[k]:
+                        token_couples_changed.add(k)
+                    
                 for k,freq in token_couples_new.items():
-                        vocab_token_cnt[k] += freq * pre_token_freq
+                    vocab_token_cnt[k] += freq * pre_token_freq
+                    if freq != token_couples_old[k]:
+                        token_couples_changed.add(k)
 
                 # vocab_token_cnt.update(token_couples_new * pre_token_freq)
                 # vocab_token_cnt.subtract(token_couples_old * pre_token_freq)
@@ -182,7 +214,6 @@ def train(
                     token_tuple_to_pre_token[key].discard(pre_token)
                     if token_tuple_to_pre_token[key] == set():
                         del token_tuple_to_pre_token[key]
-
                         # print("{},{}".format(i,pre_token))
                 for key in token_couples_new.keys():
                     if key in token_tuple_to_pre_token:
@@ -191,6 +222,9 @@ def train(
                     else:
                         token_tuple_to_pre_token[key] = {replaced_pre_token}
 
+            for k in token_couples_changed:
+                if vocab_token_cnt[k] != 0:
+                    heapq.heappush(vocab_token_max_heap, freq_token_tuple(vocab_token_cnt[k], k))
 
             #     print("token_tuple_to_pre_token afer pre_token {}".format(cnt))
             #     print("token_tuple_to_pre_token:",token_tuple_to_pre_token,"\n")
@@ -199,7 +233,13 @@ def train(
 
     return(vocab,merges)
 
-def pre_token_tuple_replace(original_tuple:tuple, merging_tuple:tuple) -> tuple:
+def pre_token_tuple_replace(
+        original_tuple:tuple[bytes, ...], 
+        merging_tuple:tuple[bytes, bytes]) -> tuple[
+        tuple[bytes], 
+        Counter[tuple[bytes,bytes]], 
+        Counter[tuple[bytes,bytes]]
+]:
 
     assert len(merging_tuple) >= 1, "merging_tuple size must be positive"
 
@@ -242,4 +282,4 @@ if __name__ == "__main__":
     parser.add_argument("--num_processes", type= int, default = os.cpu_count(), help="file to process")
     args = parser.parse_args()
 
-    train(args.input_path, args.vocab_size, args.special_tokens)
+    train(args.input_path, args.vocab_size, args.special_tokens, args.num_processes)

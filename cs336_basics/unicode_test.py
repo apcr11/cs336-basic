@@ -1,5 +1,6 @@
 from collections import Counter
 from multiprocessing import Process
+import heapq
 
 ##2.2a
 
@@ -109,3 +110,16 @@ from multiprocessing import Process
 # print(c)
 # c.subtract([pre_token] * 2)
 # print(c)
+
+class freq_token_tuple:
+    def __init__(self,freq : int, token_tuple : tuple[bytes, bytes]):
+        self.freq = freq
+        self.token_tuple = token_tuple
+    def __lt__(self, other):
+        return (self.freq,self.token_tuple) >(other.freq,other.token_tuple)
+
+print(freq_token_tuple(1,(b'a',b'c')) < freq_token_tuple(1,(b'a',b'b')))
+
+test_list = []
+heapq.heapify(test_list)
+heapq.heappop(test_list)
