@@ -1,4 +1,5 @@
 from collections import Counter
+from multiprocessing import Process
 
 ##2.2a
 
@@ -97,14 +98,14 @@ from collections import Counter
 # pre_token = (b'a',b'b', b'a',b'b')
 # print(pre_token[1:4])
 
-c = Counter()
-pre_token = (b'a',b'b', b'a',b'b')
-merging_tuple = (b'b',b'a')
-most_common_token = pre_token[0] + pre_token[1]
-new_token = (pre_token[0] , merging_tuple[0] + merging_tuple[1])
-print(most_common_token)
-print(new_token)
-c.update([pre_token])
-print(c)
-c.subtract([pre_token] * 2)
-print(c)
+# c = Counter()
+# pre_token = (b'a',b'b', b'a',b'b')
+# merging_tuple = (b'b',b'a')
+# most_common_token = pre_token[0] + pre_token[1]
+# new_token = (pre_token[0] , merging_tuple[0] + merging_tuple[1])
+# print(most_common_token)
+# print(new_token)
+# c.update([pre_token])
+# print(c)
+# c.subtract([pre_token] * 2)
+# print(c)

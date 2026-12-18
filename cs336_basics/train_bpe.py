@@ -6,6 +6,27 @@ import re
 from collections import Counter
 from rich import print
 import copy
+from multiprocessing import Pool, TimeoutError
+
+def worker(
+        input_path: str,
+        special_tokens: list[str],
+        start: int,
+        end: int,
+        PAT: str
+) -> Counter[str]:
+
+    pre_token_string_cnt : Counter[str] = Counter()
+    pattern = "|".join(re.escape(special_token) for special_token in special_tokens)
+
+    with open(input_path, "rb") as f:
+        f.seek(start)
+        chunk = str(f.read(end - start).decode("utf-8"))
+        for split in re.split(pattern, chunk) if pattern != "" else [chunk]:
+            for pre_token_string in regex.finditer(PAT, split):
+                pre_token_string_cnt[pre_token_string.group()] += 1
+
+    return pre_token_string_cnt
 
 def find_chunk_boundaries(
     file: BinaryIO,
@@ -16,13 +37,15 @@ def find_chunk_boundaries(
     Chunk the file into parts that can be counted independently.
     May return fewer chunks if the boundaries end up overlapping.
     """
-    assert isinstance(split_special_tokens, list), "Must represent special token as a list of bytestrings"
     assert all(isinstance(token, bytes) for token in split_special_tokens), "All tokens must be bytestrings"
 
     # Get total file size in bytes
     file.seek(0, os.SEEK_END)
     file_size = file.tell()
     file.seek(0)
+
+    if split_special_tokens == []:
+        return [0,file_size]
 
     num_chunks = 1 if not split_special_tokens else desired_num_chunks # If no special tokens, just return one chunk
     chunk_size = file_size // num_chunks
@@ -64,7 +87,7 @@ def train(
     input_path: str,
     vocab_size: int,
     special_tokens: list[str],
-    num_processes: int = 1
+    num_processes: int
 )-> tuple[dict[int, bytes], list[tuple[bytes, bytes]]]:
     
     assert vocab_size >= len(special_tokens) + 256, "Vocab size must be at least 256 plus the number of special tokens"
@@ -80,25 +103,27 @@ def train(
         boundaries = find_chunk_boundaries(f, num_processes, special_tokens_in_bytes)
         pre_token_cnt : Counter[tuple[bytes, ...]] = Counter()
         pre_token_string_cnt : Counter[str] = Counter()
-
-        pattern = "|".join(re.escape(special_token) for special_token in special_tokens)        
+      
         PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
 
-        for start, end in zip(boundaries[:-1], boundaries[1:]):
-            f.seek(start)
-            chunk = str(f.read(end - start).decode("utf-8", errors="ignore"))
-            for split in re.split(pattern, chunk):
-                # print(regex.findall(PAT, split))
+        with Pool(processes = min(len(boundaries)-1, os.cpu_count())) as pool:
+            para = []
+            for start, end in zip(boundaries[:-1], boundaries[1:]):
+                para.append((input_path, special_tokens, start, end, PAT))
 
-                for pre_token_string in regex.finditer(PAT, split):
-                    pre_token_string_cnt[pre_token_string.group()] += 1
-            for key,v in pre_token_string_cnt.items():
-                pre_token_encoded = key.encode("utf-8")
-                initial_tuple_list = []
-                for i in range(len(pre_token_encoded)):
-                    initial_tuple_list.append(pre_token_encoded[i:i+1])
-                initial_tuple = tuple(initial_tuple_list)
-                pre_token_cnt[initial_tuple] = v
+            pre_token_string_cnts = pool.starmap(worker,para)
+
+        pre_token_string_cnt_sum : Counter[str] = Counter()
+        for pre_token_string_cnt in pre_token_string_cnts:
+            pre_token_string_cnt_sum.update(pre_token_string_cnt)
+
+        for key,v in pre_token_string_cnt_sum.items():
+            pre_token_encoded = key.encode("utf-8")
+            initial_tuple_list = []
+            for i in range(len(pre_token_encoded)):
+                initial_tuple_list.append(pre_token_encoded[i:i+1])
+            initial_tuple = tuple(initial_tuple_list)
+            pre_token_cnt[initial_tuple] = v
 
         vocab_token_cnt :Counter[tuple[bytes,bytes]] = Counter()
         token_tuple_to_pre_token : dict[tuple[bytes,bytes],set[tuple[bytes, ...]]] = dict()
@@ -144,8 +169,7 @@ def train(
                 pre_token_cnt[replaced_pre_token] += pre_token_freq
 
                 for k,freq in token_couples_old.items():
-                    if k in vocab_token_cnt:
-                        vocab_token_cnt[k] -= freq * pre_token_freq
+                    vocab_token_cnt[k] -= freq * pre_token_freq
                     if vocab_token_cnt[k] == 0:
                         del vocab_token_cnt[k]
                 for k,freq in token_couples_new.items():
@@ -215,7 +239,7 @@ if __name__ == "__main__":
     parser.add_argument("input_path", help="file to process")
     parser.add_argument("vocab_size", type= int, help="file to process")
     parser.add_argument("--special_tokens", type= list[str], default = ["<|endoftext|>"], help="file to process")
-    parser.add_argument("--num_processes", type= int, default = 1, help="file to process")
+    parser.add_argument("--num_processes", type= int, default = os.cpu_count(), help="file to process")
     args = parser.parse_args()
 
     train(args.input_path, args.vocab_size, args.special_tokens)
