@@ -5,22 +5,26 @@ import regex
 import re
 from collections import Counter
 from rich import print
-import copy
-from multiprocessing import Pool, TimeoutError
+from multiprocessing import Pool, get_context
 import heapq
 import time
 from typing import overload, Literal
 import matplotlib.pyplot as plt
 import numpy as np
 from tqdm import tqdm
+from tests import common
+from pathlib import Path
+import json
 
 def worker(
-        input_path: str,
-        special_tokens: list[str],
-        start: int,
-        end: int,
-        PAT: str
+        arg_tuple: tuple[str, list[str], int, int, str]
 ) -> Counter[str]:
+
+    input_path = arg_tuple[0]
+    special_tokens = arg_tuple[1]
+    start = arg_tuple[2]
+    end = arg_tuple[3]
+    PAT = arg_tuple[4]
 
     pre_token_string_cnt : Counter[str] = Counter()
     pattern = "|".join(re.escape(special_token) for special_token in special_tokens)
@@ -137,23 +141,22 @@ def train(
 
     training_log_ = training_log()
 
+    mp = get_context('forkserver')
+    
     with open(input_path, "rb") as f:
         boundaries = find_chunk_boundaries(f, num_processes, special_tokens_in_bytes)
         pre_token_cnt : Counter[tuple[bytes, ...]] = Counter()
-        pre_token_string_cnt : Counter[str] = Counter()
+        pre_token_string_cnt_sum : Counter[str] = Counter()
       
         PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
 
-        with Pool(processes = min(len(boundaries)-1, os.cpu_count())) as pool:
+        with mp.Pool(processes = min(len(boundaries)-1, os.cpu_count())) as pool:
             para = []
             for start, end in zip(boundaries[:-1], boundaries[1:]):
                 para.append((input_path, special_tokens, start, end, PAT))
 
-            pre_token_string_cnts = pool.starmap(worker,para)
-
-        pre_token_string_cnt_sum : Counter[str] = Counter()
-        for pre_token_string_cnt in pre_token_string_cnts:
-            pre_token_string_cnt_sum.update(pre_token_string_cnt)
+            for pre_token_string_cnt in tqdm(pool.imap_unordered(worker,para), total=len(para), desc='Pre-tokenizing', disable= not enable_log):
+                pre_token_string_cnt_sum.update(pre_token_string_cnt)
 
         for key,v in pre_token_string_cnt_sum.items():
             pre_token_encoded = key.encode("utf-8")
@@ -182,73 +185,89 @@ def train(
             heapq.heappush(vocab_token_max_heap,freq_token_tuple(freq, token_tuple))
 
         has_initial_time = False
-        
-        while len(vocab) < vocab_size:
-            if len(vocab_token_max_heap) > 0:
-                max_freq_token_tuple = heapq.heappop(vocab_token_max_heap)
-            else:
-                break
 
-            while vocab_token_cnt[max_freq_token_tuple.token_tuple] != max_freq_token_tuple.freq and len(vocab_token_max_heap) > 0:
-                max_freq_token_tuple = heapq.heappop(vocab_token_max_heap)
+        with tqdm(total=vocab_size - len(vocab), desc='token couple merging', disable= not enable_log) as pbar:
+            
+            while len(vocab) < vocab_size:
+                if len(vocab_token_max_heap) > 0:
+                    max_freq_token_tuple = heapq.heappop(vocab_token_max_heap)
+                else:
+                    break
 
-            if vocab_token_cnt[max_freq_token_tuple.token_tuple] != max_freq_token_tuple.freq:
-                break
+                while vocab_token_cnt[max_freq_token_tuple.token_tuple] != max_freq_token_tuple.freq and len(vocab_token_max_heap) > 0:
+                    max_freq_token_tuple = heapq.heappop(vocab_token_max_heap)
 
-            most_common_token_tuple = max_freq_token_tuple.token_tuple
+                if vocab_token_cnt[max_freq_token_tuple.token_tuple] != max_freq_token_tuple.freq:
+                    break
 
-            if vocab_token_cnt[most_common_token_tuple] == 0:
-                print("[yellow]no more new token couple,actual vocab size:{},demanded vocab size:{}[/yellow]\n".format(len(vocab),vocab_size))
-                break
+                most_common_token_tuple = max_freq_token_tuple.token_tuple
 
-            most_common_token = most_common_token_tuple[0] + most_common_token_tuple[1]
-            vocab[len(vocab)] = most_common_token
-            merges.append(most_common_token_tuple)
+                if vocab_token_cnt[most_common_token_tuple] == 0:
+                    break
 
-            most_common_token_tuple_to_pre_token = token_tuple_to_pre_token[most_common_token_tuple].copy()
-            token_couples_changed : set[tuple[bytes,bytes]] = set()
+                pbar.update()
 
-            if not has_initial_time:
-                has_initial_time = True
-                initial_time = time.perf_counter()
-                training_log_.consumed_time.append(0.0)
-            else:
-                training_log_.consumed_time.append(time.perf_counter() - initial_time)
-            training_log_.influenced_pretoken_nums.append(len(most_common_token_tuple_to_pre_token))
-            # print("\n----------------------------in loop--------------------------\n")
-            for pre_token in most_common_token_tuple_to_pre_token:
+                most_common_token = most_common_token_tuple[0] + most_common_token_tuple[1]
+                vocab[len(vocab)] = most_common_token
+                merges.append(most_common_token_tuple)
 
-                (replaced_pre_token,token_couples_old,token_couples_new) = pre_token_tuple_replace(pre_token,most_common_token_tuple)
-                pre_token_freq = pre_token_cnt.pop(pre_token)
+                most_common_token_tuple_to_pre_token = token_tuple_to_pre_token[most_common_token_tuple].copy()
+                token_couples_changed : set[tuple[bytes,bytes]] = set()
 
-                pre_token_cnt[replaced_pre_token] += pre_token_freq
+                if not has_initial_time:
+                    has_initial_time = True
+                    initial_time = time.perf_counter()
+                    training_log_.consumed_time.append(0.0)
+                else:
+                    training_log_.consumed_time.append(time.perf_counter() - initial_time)
 
-                for k,freq in token_couples_old.items():
-                    vocab_token_cnt[k] -= freq * pre_token_freq
-                    if vocab_token_cnt[k] == 0:
-                        del vocab_token_cnt[k]
-                    if freq != token_couples_new[k]:
-                        token_couples_changed.add(k)
-                    
-                for k,freq in token_couples_new.items():
-                    vocab_token_cnt[k] += freq * pre_token_freq
-                    if freq != token_couples_old[k]:
-                        token_couples_changed.add(k)
+                window_averaged = 0
+                window_lenth = 5
+                
+                if len(training_log_.influenced_pretoken_nums) < window_lenth:
+                    window_averaged = len(most_common_token_tuple_to_pre_token)
+                else:
+                    window_averaged = (sum(training_log_.influenced_pretoken_nums[-window_lenth:]) + len(most_common_token_tuple_to_pre_token)) / (window_lenth + 1)
+                training_log_.influenced_pretoken_nums.append(window_averaged)
+                # print("\n----------------------------in loop--------------------------\n")
+                for pre_token in most_common_token_tuple_to_pre_token:
 
-                for key in token_couples_old.keys():
-                    token_tuple_to_pre_token[key].discard(pre_token)
-                    if token_tuple_to_pre_token[key] == set():
-                        del token_tuple_to_pre_token[key]
-                for key in token_couples_new.keys():
-                    if key in token_tuple_to_pre_token:
-                        if not replaced_pre_token in token_tuple_to_pre_token[key]:
-                            token_tuple_to_pre_token[key].add(replaced_pre_token)
-                    else:
-                        token_tuple_to_pre_token[key] = {replaced_pre_token}
+                    (replaced_pre_token,token_couples_old,token_couples_new) = pre_token_tuple_replace(pre_token,most_common_token_tuple)
+                    pre_token_freq = pre_token_cnt.pop(pre_token)
 
-            for k in token_couples_changed:
-                if vocab_token_cnt[k] != 0:
-                    heapq.heappush(vocab_token_max_heap, freq_token_tuple(vocab_token_cnt[k], k))
+                    pre_token_cnt[replaced_pre_token] += pre_token_freq
+
+                    for k,freq in token_couples_old.items():
+                        vocab_token_cnt[k] -= freq * pre_token_freq
+                        if vocab_token_cnt[k] == 0:
+                            del vocab_token_cnt[k]
+                        if freq != token_couples_new[k]:
+                            token_couples_changed.add(k)
+                        
+                    for k,freq in token_couples_new.items():
+                        vocab_token_cnt[k] += freq * pre_token_freq
+                        if freq != token_couples_old[k]:
+                            token_couples_changed.add(k)
+
+                    for key in token_couples_old.keys():
+                        token_tuple_to_pre_token[key].discard(pre_token)
+                        if token_tuple_to_pre_token[key] == set():
+                            del token_tuple_to_pre_token[key]
+                    for key in token_couples_new.keys():
+                        if key in token_tuple_to_pre_token:
+                            if not replaced_pre_token in token_tuple_to_pre_token[key]:
+                                token_tuple_to_pre_token[key].add(replaced_pre_token)
+                        else:
+                            token_tuple_to_pre_token[key] = {replaced_pre_token}
+
+                for k in token_couples_changed:
+                    if vocab_token_cnt[k] != 0:
+                        heapq.heappush(vocab_token_max_heap, freq_token_tuple(vocab_token_cnt[k], k))
+
+        if len(vocab) < vocab_size:
+            print("[yellow]no more new token couple,actual vocab size:{},demanded vocab size:{}[/yellow]\n".format(len(vocab),vocab_size))
+
+            
     if not enable_log:
         return(vocab,merges)
     else:
@@ -286,42 +305,95 @@ def pre_token_tuple_replace(
     for j in range(len(replaced_pre_token_list)-1):
         token_couple_new[(replaced_pre_token_list[j],replaced_pre_token_list[j+1])] += 1
 
-    # print("original_pre_token:",original_tuple)
-    # print("token_couple_old:",token_couple_old)
-    # print("token_couple_new:",token_couple_new)
-    # print("replaced_pre_token:",tuple(replaced_pre_token_list))
-    # print("\n")
-
     return(tuple(replaced_pre_token_list),token_couple_old,token_couple_new)
 
 if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("input_path", help="file to process")
-    parser.add_argument("vocab_size", type= int, help="file to process")
-    parser.add_argument("--special_tokens", type= list[str], default = ["<|endoftext|>"], help="file to process")
-    parser.add_argument("--num_processes", type= int, default = os.cpu_count(), help="file to process")
-    parser.add_argument("--enable_log", type= bool, default = False, help="file to process")
+    parser.add_argument("input_path", help="input_path, example:tests/fixtures/corpus.en")
+    parser.add_argument("vocab_size", type= int, help="vocab_size, example:1000")
+    parser.add_argument("--special_tokens", type= str, nargs='*', default = ["<|endoftext|>"], help="special_tokens list, example: [\"<|endoftext|>\"] ")
+    parser.add_argument("--num_processes", type= int, default = os.cpu_count(), help="num_processes, default = os.cpu_count()")
+    parser.add_argument("--enable_log", action="store_true", default = False, help="enable_log, default = False")
     args = parser.parse_args()
 
-    _,_,log = train(args.input_path, args.vocab_size, args.special_tokens, args.num_processes, True)
+    if args.enable_log:
+        vocabs, merges, log = train(args.input_path, args.vocab_size, args.special_tokens, args.num_processes, args.enable_log)
 
-    x = np.array(range(1,len(log.consumed_time)+1,1))
-    y1 = np.array(log.consumed_time)
-    y2 = np.array(log.influenced_pretoken_nums)
+        x = np.array(range(1,len(log.consumed_time)+1,1))
+        y1 = np.array(log.consumed_time)
+        y2 = np.array(log.influenced_pretoken_nums)
 
-    fig, (ax1, ax2) = plt.subplots(1,2,figsize=(8, 6))
+        fig, (ax1, ax2) = plt.subplots(1,2,figsize=(8, 6))
 
-    ax1.plot(x, y1, label = "consumed_time", lw = 2)
-    ax1.set_xlabel("x")
-    ax1.set_ylabel("y")
-    ax1.set_title("Training Log")
-    ax1.legend()
-    ax2.loglog(x, y2, label = "influenced_pretoken_nums", lw = 2)
-    ax2.set_xlabel("x")
-    ax2.set_ylabel("y")
-    ax2.set_title("Training Log")
-    ax2.legend()
+        ax1.plot(x, y1, label = "consumed_time", lw = 2)
+        ax1.set_xlabel("x")
+        ax1.set_ylabel("y")
+        ax1.set_title("consumed_time")
+        ax1.legend()
+        ax2.loglog(x, y2, label = "influenced_pretoken_nums", lw = 2)
+        ax2.set_xlabel("x")
+        ax2.set_ylabel("y")
+        ax2.set_title("influenced_pretoken_nums")
+        ax2.legend()
 
-    plt.tight_layout()
-    plt.show()
+        plt.tight_layout()
+        plt.show()
+
+        input_path = Path(args.input_path)
+        file_path = Path("/home/apcr/project/cs336/assignment1-basics/output/vocab_merging")
+        vocab_path = file_path / (input_path.stem + "-vocab.json")
+        merges_path = file_path / (input_path.stem + "-merges.json")
+
+        gpt2_byte_encoder = common.gpt2_bytes_to_unicode()
+        gpt2_byte_decoder = {v:k for k,v in common.gpt2_bytes_to_unicode().items()}
+
+        with open(vocab_path,"w") as f:
+            vocabs_json = dict()
+            for num, vocab in vocabs.items():
+                vocab_str = ""
+                for byte in vocab:
+                    vocab_str += gpt2_byte_encoder[byte]
+                vocabs_json[num] = vocab_str
+            json.dump(vocabs_json,f,ensure_ascii=False,indent=4)
+
+        with open(vocab_path,"r") as f:
+            vocab_read : dict = json.load(f)
+            vocab_decoded = dict()
+            for i in range(len(vocab_read)):
+                vocab_int_list = []
+                for byte in vocab_read[str(i)]:
+                    vocab_int_list.append(gpt2_byte_decoder[byte])
+                vocab_decoded[i] = bytes(vocab_int_list)
+
+        print(vocabs==vocab_decoded)
+
+        with open(merges_path,"w") as f:
+            merges_json = list()
+            for merge in merges:
+                tuple_str0 = ""
+                tuple_str1 = ""
+                for byte in merge[0]:
+                    tuple_str0 += gpt2_byte_encoder[byte]
+                for byte in merge[1]:
+                    tuple_str1 += gpt2_byte_encoder[byte]
+                merges_json.append(tuple_str0+" "+tuple_str1)
+            json.dump(merges_json,f,ensure_ascii=False,indent=4)
+
+        with open(merges_path,"r") as f:
+            merges_read : dict = json.load(f)
+            merges_decoded = list()
+            for i in range(len(merges_read)):
+                merges_int_list = []
+                for byte in merges_read[i].split(" ")[0]:
+                    merges_int_list.append(gpt2_byte_decoder[byte])
+                tuple_bytes0 = bytes(merges_int_list)
+                merges_int_list.clear()
+                for byte in merges_read[i].split(" ")[1]:
+                    merges_int_list.append(gpt2_byte_decoder[byte]) 
+                tuple_bytes1 = bytes(merges_int_list)  
+                merges_decoded.append(tuple([tuple_bytes0,tuple_bytes1]))
+
+        print(merges==merges_decoded)
+    else:
+        train(args.input_path, args.vocab_size, args.special_tokens, args.num_processes, args.enable_log)

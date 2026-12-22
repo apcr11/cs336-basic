@@ -1,6 +1,7 @@
 from collections import Counter
 from multiprocessing import Process
 import heapq
+from tests import common
 
 ##2.2a
 
@@ -111,15 +112,27 @@ import heapq
 # c.subtract([pre_token] * 2)
 # print(c)
 
-class freq_token_tuple:
-    def __init__(self,freq : int, token_tuple : tuple[bytes, bytes]):
-        self.freq = freq
-        self.token_tuple = token_tuple
-    def __lt__(self, other):
-        return (self.freq,self.token_tuple) >(other.freq,other.token_tuple)
+# class freq_token_tuple:
+#     def __init__(self,freq : int, token_tuple : tuple[bytes, bytes]):
+#         self.freq = freq
+#         self.token_tuple = token_tuple
+#     def __lt__(self, other):
+#         return (self.freq,self.token_tuple) >(other.freq,other.token_tuple)
 
-print(freq_token_tuple(1,(b'a',b'c')) < freq_token_tuple(1,(b'a',b'b')))
+# print(freq_token_tuple(1,(b'a',b'c')) < freq_token_tuple(1,(b'a',b'b')))
 
-test_list = []
-heapq.heapify(test_list)
-heapq.heappop(test_list)
+# test_list = []
+# heapq.heapify(test_list)
+# heapq.heappop(test_list)
+
+# original_bytes = "你好".encode()
+# gpt2_bytes_encoder = common.gpt2_bytes_to_unicode()
+# print(gpt2_bytes_encoder)
+# bytes_str = ""
+# for sub in original_bytes:
+#     bytes_str += gpt2_bytes_encoder[sub]
+#     print(sub,gpt2_bytes_encoder[sub])
+# print(bytes_str)
+
+test_string = "Ġ t"
+print(test_string.split(" "))
