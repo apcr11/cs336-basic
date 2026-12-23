@@ -1,6 +1,5 @@
 import os
 from typing import BinaryIO
-import argparse
 import regex
 import re
 from collections import Counter
@@ -8,13 +7,7 @@ from rich import print
 from multiprocessing import Pool, get_context
 import heapq
 import time
-from typing import overload, Literal
-import matplotlib.pyplot as plt
-import numpy as np
 from tqdm import tqdm
-from tests import common
-from pathlib import Path
-import json
 
 def worker(
         arg_tuple: tuple[str, list[str], int, int, str]
@@ -103,32 +96,13 @@ def find_chunk_boundaries(
     # Make sure all boundaries are unique, but might be fewer than desired_num_chunks
     return sorted(set(chunk_boundaries))
 
-
-@overload
-def train(
-    input_path: str,
-    vocab_size: int,
-    special_tokens: list[str],
-    num_processes: int, 
-    enable_log: Literal[False]
-)-> tuple[dict[int, bytes], list[tuple[bytes, bytes]]]: ...
-@overload
-def train(
-    input_path: str,
-    vocab_size: int,
-    special_tokens: list[str],
-    num_processes: int,
-    enable_log: Literal[True]
-)-> tuple[dict[int, bytes], list[tuple[bytes, bytes]], training_log]: ...
-
 # @profile
 def train(
     input_path: str,
     vocab_size: int,
     special_tokens: list[str],
-    num_processes: int,
-    enable_log: bool = False
-):
+    num_processes: int
+)-> tuple[dict[int, bytes], list[tuple[bytes, bytes]], training_log]:
     
     assert vocab_size >= len(special_tokens) + 256, "Vocab size must be at least 256 plus the number of special tokens"
 
@@ -144,7 +118,7 @@ def train(
     mp = get_context('forkserver')
     
     with open(input_path, "rb") as f:
-        boundaries = find_chunk_boundaries(f, num_processes, special_tokens_in_bytes)
+        boundaries = find_chunk_boundaries(f, num_processes * 10, special_tokens_in_bytes)
         pre_token_cnt : Counter[tuple[bytes, ...]] = Counter()
         pre_token_string_cnt_sum : Counter[str] = Counter()
       
@@ -155,7 +129,7 @@ def train(
             for start, end in zip(boundaries[:-1], boundaries[1:]):
                 para.append((input_path, special_tokens, start, end, PAT))
 
-            for pre_token_string_cnt in tqdm(pool.imap_unordered(worker,para), total=len(para), desc='Pre-tokenizing', disable= not enable_log):
+            for pre_token_string_cnt in tqdm(pool.imap_unordered(worker,para), total=len(para), desc='Pre-tokenizing'):
                 pre_token_string_cnt_sum.update(pre_token_string_cnt)
 
         for key,v in pre_token_string_cnt_sum.items():
@@ -186,7 +160,7 @@ def train(
 
         has_initial_time = False
 
-        with tqdm(total=vocab_size - len(vocab), desc='token couple merging', disable= not enable_log) as pbar:
+        with tqdm(total=vocab_size - len(vocab), desc='token couple merging') as pbar:
             
             while len(vocab) < vocab_size:
                 if len(vocab_token_max_heap) > 0:
@@ -221,15 +195,8 @@ def train(
                 else:
                     training_log_.consumed_time.append(time.perf_counter() - initial_time)
 
-                window_averaged = 0
-                window_lenth = 5
-                
-                if len(training_log_.influenced_pretoken_nums) < window_lenth:
-                    window_averaged = len(most_common_token_tuple_to_pre_token)
-                else:
-                    window_averaged = (sum(training_log_.influenced_pretoken_nums[-window_lenth:]) + len(most_common_token_tuple_to_pre_token)) / (window_lenth + 1)
-                training_log_.influenced_pretoken_nums.append(window_averaged)
-                # print("\n----------------------------in loop--------------------------\n")
+                training_log_.influenced_pretoken_nums.append(len(most_common_token_tuple_to_pre_token))
+
                 for pre_token in most_common_token_tuple_to_pre_token:
 
                     (replaced_pre_token,token_couples_old,token_couples_new) = pre_token_tuple_replace(pre_token,most_common_token_tuple)
@@ -267,11 +234,8 @@ def train(
         if len(vocab) < vocab_size:
             print("[yellow]no more new token couple,actual vocab size:{},demanded vocab size:{}[/yellow]\n".format(len(vocab),vocab_size))
 
-            
-    if not enable_log:
-        return(vocab,merges)
-    else:
-        return(vocab,merges,training_log_)
+    return(vocab,merges,training_log_)
+
 
 def pre_token_tuple_replace(
         original_tuple:tuple[bytes, ...], 
@@ -308,92 +272,79 @@ def pre_token_tuple_replace(
     return(tuple(replaced_pre_token_list),token_couple_old,token_couple_new)
 
 if __name__ == "__main__":
+    import argparse
+    from tests import common
+    from pathlib import Path
+    import json
 
     parser = argparse.ArgumentParser()
     parser.add_argument("input_path", help="input_path, example:tests/fixtures/corpus.en")
     parser.add_argument("vocab_size", type= int, help="vocab_size, example:1000")
     parser.add_argument("--special_tokens", type= str, nargs='*', default = ["<|endoftext|>"], help="special_tokens list, example: [\"<|endoftext|>\"] ")
     parser.add_argument("--num_processes", type= int, default = os.cpu_count(), help="num_processes, default = os.cpu_count()")
-    parser.add_argument("--enable_log", action="store_true", default = False, help="enable_log, default = False")
     args = parser.parse_args()
 
-    if args.enable_log:
-        vocabs, merges, log = train(args.input_path, args.vocab_size, args.special_tokens, args.num_processes, args.enable_log)
+    vocabs, merges, log = train(args.input_path, args.vocab_size, args.special_tokens, args.num_processes)
 
-        x = np.array(range(1,len(log.consumed_time)+1,1))
-        y1 = np.array(log.consumed_time)
-        y2 = np.array(log.influenced_pretoken_nums)
+    input_path = Path(args.input_path)
+    file_path = Path("/home/apcr/project/cs336/assignment1-basics/output/vocab_merging")
+    vocab_path = file_path / (input_path.stem + "-vocab.json")
+    merges_path = file_path / (input_path.stem + "-merges.json")
+    log_path = file_path / (input_path.stem + "-log.json")
 
-        fig, (ax1, ax2) = plt.subplots(1,2,figsize=(8, 6))
+    gpt2_byte_encoder = common.gpt2_bytes_to_unicode()
+    gpt2_byte_decoder = {v:k for k,v in common.gpt2_bytes_to_unicode().items()}
 
-        ax1.plot(x, y1, label = "consumed_time", lw = 2)
-        ax1.set_xlabel("x")
-        ax1.set_ylabel("y")
-        ax1.set_title("consumed_time")
-        ax1.legend()
-        ax2.loglog(x, y2, label = "influenced_pretoken_nums", lw = 2)
-        ax2.set_xlabel("x")
-        ax2.set_ylabel("y")
-        ax2.set_title("influenced_pretoken_nums")
-        ax2.legend()
+    with open(vocab_path,"w") as f:
+        vocabs_json = dict()
+        for num, vocab in vocabs.items():
+            vocab_str = ""
+            for byte in vocab:
+                vocab_str += gpt2_byte_encoder[byte]
+            vocabs_json[num] = vocab_str
+        json.dump(vocabs_json,f,ensure_ascii=False,indent=4)
 
-        plt.tight_layout()
-        plt.show()
+    with open(vocab_path,"r") as f:
+        vocab_read : dict = json.load(f)
+        vocab_decoded = dict()
+        for i in range(len(vocab_read)):
+            vocab_int_list = []
+            for byte in vocab_read[str(i)]:
+                vocab_int_list.append(gpt2_byte_decoder[byte])
+            vocab_decoded[i] = bytes(vocab_int_list)
 
-        input_path = Path(args.input_path)
-        file_path = Path("/home/apcr/project/cs336/assignment1-basics/output/vocab_merging")
-        vocab_path = file_path / (input_path.stem + "-vocab.json")
-        merges_path = file_path / (input_path.stem + "-merges.json")
+    print(vocabs==vocab_decoded)
 
-        gpt2_byte_encoder = common.gpt2_bytes_to_unicode()
-        gpt2_byte_decoder = {v:k for k,v in common.gpt2_bytes_to_unicode().items()}
+    with open(merges_path,"w") as f:
+        merges_json = list()
+        for merge in merges:
+            tuple_str0 = ""
+            tuple_str1 = ""
+            for byte in merge[0]:
+                tuple_str0 += gpt2_byte_encoder[byte]
+            for byte in merge[1]:
+                tuple_str1 += gpt2_byte_encoder[byte]
+            merges_json.append(tuple_str0+" "+tuple_str1)
+        json.dump(merges_json,f,ensure_ascii=False,indent=4)
 
-        with open(vocab_path,"w") as f:
-            vocabs_json = dict()
-            for num, vocab in vocabs.items():
-                vocab_str = ""
-                for byte in vocab:
-                    vocab_str += gpt2_byte_encoder[byte]
-                vocabs_json[num] = vocab_str
-            json.dump(vocabs_json,f,ensure_ascii=False,indent=4)
+    with open(merges_path,"r") as f:
+        merges_read : dict = json.load(f)
+        merges_decoded = list()
+        for i in range(len(merges_read)):
+            merges_int_list = []
+            for byte in merges_read[i].split(" ")[0]:
+                merges_int_list.append(gpt2_byte_decoder[byte])
+            tuple_bytes0 = bytes(merges_int_list)
+            merges_int_list.clear()
+            for byte in merges_read[i].split(" ")[1]:
+                merges_int_list.append(gpt2_byte_decoder[byte]) 
+            tuple_bytes1 = bytes(merges_int_list)  
+            merges_decoded.append(tuple([tuple_bytes0,tuple_bytes1]))
 
-        with open(vocab_path,"r") as f:
-            vocab_read : dict = json.load(f)
-            vocab_decoded = dict()
-            for i in range(len(vocab_read)):
-                vocab_int_list = []
-                for byte in vocab_read[str(i)]:
-                    vocab_int_list.append(gpt2_byte_decoder[byte])
-                vocab_decoded[i] = bytes(vocab_int_list)
+    print(merges==merges_decoded)
 
-        print(vocabs==vocab_decoded)
-
-        with open(merges_path,"w") as f:
-            merges_json = list()
-            for merge in merges:
-                tuple_str0 = ""
-                tuple_str1 = ""
-                for byte in merge[0]:
-                    tuple_str0 += gpt2_byte_encoder[byte]
-                for byte in merge[1]:
-                    tuple_str1 += gpt2_byte_encoder[byte]
-                merges_json.append(tuple_str0+" "+tuple_str1)
-            json.dump(merges_json,f,ensure_ascii=False,indent=4)
-
-        with open(merges_path,"r") as f:
-            merges_read : dict = json.load(f)
-            merges_decoded = list()
-            for i in range(len(merges_read)):
-                merges_int_list = []
-                for byte in merges_read[i].split(" ")[0]:
-                    merges_int_list.append(gpt2_byte_decoder[byte])
-                tuple_bytes0 = bytes(merges_int_list)
-                merges_int_list.clear()
-                for byte in merges_read[i].split(" ")[1]:
-                    merges_int_list.append(gpt2_byte_decoder[byte]) 
-                tuple_bytes1 = bytes(merges_int_list)  
-                merges_decoded.append(tuple([tuple_bytes0,tuple_bytes1]))
-
-        print(merges==merges_decoded)
-    else:
-        train(args.input_path, args.vocab_size, args.special_tokens, args.num_processes, args.enable_log)
+    with open(log_path,"w") as f:
+        log_dict = {}
+        log_dict["consumed_time"] = log.consumed_time
+        log_dict["influenced_pretoken_nums"] = log.influenced_pretoken_nums
+        json.dump(log_dict,f,indent=4)

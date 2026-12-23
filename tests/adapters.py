@@ -591,4 +591,4 @@ def run_train_bpe(
                 representing that <token1> was merged with <token2>.
                 Merges are ordered by order of creation.
     """
-    return train_bpe.train(input_path,vocab_size,special_tokens,os.cpu_count())
+    return train_bpe.train(input_path,vocab_size,special_tokens,os.cpu_count())[0:2]

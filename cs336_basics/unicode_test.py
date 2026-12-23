@@ -133,6 +133,24 @@ from tests import common
 #     bytes_str += gpt2_bytes_encoder[sub]
 #     print(sub,gpt2_bytes_encoder[sub])
 # print(bytes_str)
-
-test_string = "Ġ t"
-print(test_string.split(" "))
+import json
+from tests import common
+gpt2_byte_decoder = {v:k for k,v in common.gpt2_bytes_to_unicode().items()}
+with open("/home/apcr/project/cs336/assignment1-basics/output/vocab_merging/owt_train-vocab.json","r") as f:
+    vocab_read : dict = json.load(f)
+    vocab_decoded = dict()
+    for i in range(len(vocab_read)):
+        vocab_int_list = []
+        for byte in vocab_read[str(i)]:
+            vocab_int_list.append(gpt2_byte_decoder[byte])
+        vocab_decoded[i] = bytes(vocab_int_list)
+longest_lenth = 0
+longest_vocab = []
+for k,v in vocab_decoded.items():
+    if len(v)>longest_lenth:
+        longest_lenth = len(v)
+        longest_vocab.clear()
+        longest_vocab.append(v)
+    elif len(v)==longest_lenth:
+        longest_vocab.append(v)
+print(longest_vocab)
