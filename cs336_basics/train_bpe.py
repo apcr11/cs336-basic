@@ -273,7 +273,7 @@ def pre_token_tuple_replace(
 
 if __name__ == "__main__":
     import argparse
-    from tests import common
+    from cs336_basics import common
     from pathlib import Path
     import json
 
@@ -293,7 +293,6 @@ if __name__ == "__main__":
     log_path = file_path / (input_path.stem + "-log.json")
 
     gpt2_byte_encoder = common.gpt2_bytes_to_unicode()
-    gpt2_byte_decoder = {v:k for k,v in common.gpt2_bytes_to_unicode().items()}
 
     with open(vocab_path,"w") as f:
         vocabs_json = dict()
@@ -303,17 +302,6 @@ if __name__ == "__main__":
                 vocab_str += gpt2_byte_encoder[byte]
             vocabs_json[num] = vocab_str
         json.dump(vocabs_json,f,ensure_ascii=False,indent=4)
-
-    with open(vocab_path,"r") as f:
-        vocab_read : dict = json.load(f)
-        vocab_decoded = dict()
-        for i in range(len(vocab_read)):
-            vocab_int_list = []
-            for byte in vocab_read[str(i)]:
-                vocab_int_list.append(gpt2_byte_decoder[byte])
-            vocab_decoded[i] = bytes(vocab_int_list)
-
-    print(vocabs==vocab_decoded)
 
     with open(merges_path,"w") as f:
         merges_json = list()
@@ -326,22 +314,6 @@ if __name__ == "__main__":
                 tuple_str1 += gpt2_byte_encoder[byte]
             merges_json.append(tuple_str0+" "+tuple_str1)
         json.dump(merges_json,f,ensure_ascii=False,indent=4)
-
-    with open(merges_path,"r") as f:
-        merges_read : dict = json.load(f)
-        merges_decoded = list()
-        for i in range(len(merges_read)):
-            merges_int_list = []
-            for byte in merges_read[i].split(" ")[0]:
-                merges_int_list.append(gpt2_byte_decoder[byte])
-            tuple_bytes0 = bytes(merges_int_list)
-            merges_int_list.clear()
-            for byte in merges_read[i].split(" ")[1]:
-                merges_int_list.append(gpt2_byte_decoder[byte]) 
-            tuple_bytes1 = bytes(merges_int_list)  
-            merges_decoded.append(tuple([tuple_bytes0,tuple_bytes1]))
-
-    print(merges==merges_decoded)
 
     with open(log_path,"w") as f:
         log_dict = {}
