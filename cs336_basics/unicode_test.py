@@ -165,18 +165,43 @@ import regex
 # test_bytes_list[1] = test_bytes_list[1]+test_bytes_list[2]
 # del test_bytes_list[2]
 # print(test_bytes_list)
-special_tokens = ["<|endoftext|>"]
-text = "hello world<|endoftext|> hello <|endoftext|>"
-pattern = "(" + "|".join(re.escape(special_token) for special_token in special_tokens) + ")"
-print(pattern)
-splits = re.split(pattern, text)
-print(splits)
+# special_tokens = ["<|endoftext|>"]
+# text = "hello world<|endoftext|> hello <|endoftext|>"
+# pattern = "(" + "|".join(re.escape(special_token) for special_token in special_tokens) + ")"
+# print(pattern)
+# splits = re.split(pattern, text)
+# print(splits)
 
+# PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+# for split in splits:
+#     print(type(split))
+#     if split in special_tokens:
+#         print(split)
+#     else:
+#         for pre_token_string in regex.finditer(PAT, split):
+#             print(pre_token_string.group())
+
+# test_str = "你好"
+# test_bytes = test_str.encode()
+# print(test_bytes)
+# test_bytes_list = [test_bytes[i:i+1] for i in range(len(test_bytes))]
+# print(test_bytes_list)
+# test_bytes_list[2] = test_bytes_list[2] + test_bytes_list[3]
+# del test_bytes_list[3]
+# print(test_bytes_list)
+# for bytes in test_bytes_list:
+#     print(bytes.decode())
+
+test_str = "Héllò hôw <|endoftext|><|endoftext|> are ü? 🙃<|endoftext|>"
+# special_tokens = ['<|endoftext|>','<|endoftext|><|endoftext|>']
+special_tokens = ['<|endoftext|>']
 PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
-for split in splits:
-    print(type(split))
-    if split in special_tokens:
-        print(split)
-    else:
-        for pre_token_string in regex.finditer(PAT, split):
-            print(pre_token_string.group())
+pattern = "(" + "|".join(re.escape(special_token) for special_token in special_tokens) + ")"
+split_list = re.split(pattern, test_str)
+for split in split_list:
+    print("")
+    print(split)
+    if split not in special_tokens:
+        for pre_token in regex.finditer(PAT,split):
+            print(pre_token.group())
+            print(pre_token.group().encode())

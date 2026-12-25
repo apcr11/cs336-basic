@@ -22,6 +22,7 @@ class tokenizer:
                     max_int  = max(self.vocab_int_to_bytes)+1
                     self.vocab_int_to_bytes[max_int] = special_token.encode()
                     self.vocab_bytes_to_int[special_token.encode()] = max_int
+            self.special_tokens.sort(key=len,reverse=True)
         self.merge_rank : dict[tuple[bytes,bytes],int]= {}
         rank : int = 0
         for bytes_tuple in self.merges:
@@ -92,7 +93,7 @@ class tokenizer:
             if self.special_tokens is not None:
                 pattern = "(" + "|".join(re.escape(special_token) for special_token in self.special_tokens) + ")"
             str_without_end = ""
-            split_list = re.split(pattern, end + sub_str) if pattern != "" else [sub_str]
+            split_list = re.split(pattern, end + sub_str) if pattern != "" else [end + sub_str]
             for i in range(len(split_list)):
                 if i == len(split_list)-1:
                     end = split_list[i]
@@ -101,6 +102,12 @@ class tokenizer:
             yield from self.encode(str_without_end)
         yield from self.encode(end)
 
+    def decode(self,ids : list[int]) -> str:
+        bytes_list = []
+        for id in ids:
+            bytes_list.append(self.vocab_int_to_bytes[id])
+        whole_bytes = b"".join(bytes_list)
+        return whole_bytes.decode("utf-8", errors="replace")
 
 def str_to_list_int(pre_token:str, vocab_bytes_to_int:dict[bytes,int], merge_rank:dict[tuple[bytes,bytes],int]) -> list[int]:
     pre_token_bytes = pre_token.encode("utf-8")
@@ -127,8 +134,3 @@ def str_to_list_int(pre_token:str, vocab_bytes_to_int:dict[bytes,int], merge_ran
 
     return pre_token_merged_list
 
-if __name__ == "__main__":
-    vocab_path = Path("/home/apcr/project/cs336/assignment1-basics/output/vocab_merging/TinyStoriesV2-GPT4-train-vocab.json")
-    merges_path = Path("/home/apcr/project/cs336/assignment1-basics/output/vocab_merging/TinyStoriesV2-GPT4-train-merges.json")
-    tokenizer.from_files(vocab_path, merges_path, ["<|endoftext|>"])
-    pass
